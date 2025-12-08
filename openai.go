@@ -143,6 +143,20 @@ func (o *OpenAIModel) generateStream(ctx context.Context, req *model.LLMRequest)
 				lastPartIsText = false
 			}
 
+			/* TODO: handle reasoning content
+			if choice.Delta.ReasoningContent != "" {
+				part := &genai.Part{Text: choice.Delta.ReasoningContent, Thought: true}
+				llmResp := &model.LLMResponse{
+					Content:      &genai.Content{Role: "model", Parts: []*genai.Part{part}},
+					Partial:      true,
+					TurnComplete: false,
+				}
+				if !yield(llmResp, nil) {
+					return
+				}
+			}
+			*/
+
 			// Handle tool calls in delta - aggregate across chunks
 			if len(choice.Delta.ToolCalls) > 0 {
 				for _, toolCall := range choice.Delta.ToolCalls {
@@ -400,15 +414,30 @@ func toOpenAIChatCompletionMessage(content *genai.Content) ([]openai.ChatComplet
 		}
 
 		if part.InlineData != nil {
-			base64Data := base64.StdEncoding.EncodeToString(part.InlineData.Data)
-			imageURL := openai.ChatMessageImageURL{
-				URL:    fmt.Sprintf("data:%s;base64,%s", part.InlineData.MIMEType, base64Data),
-				Detail: openai.ImageURLDetailAuto,
+			switch part.InlineData.MIMEType {
+			case "image/jpg", "image/jpeg", "image/png", "image/gif", "image/webp":
+				base64Data := base64.StdEncoding.EncodeToString(part.InlineData.Data)
+				imageURL := openai.ChatMessageImageURL{
+					URL:    fmt.Sprintf("data:%s;base64,%s", part.InlineData.MIMEType, base64Data),
+					Detail: openai.ImageURLDetailAuto,
+				}
+				multiContent = append(multiContent, openai.ChatMessagePart{
+					Type:     openai.ChatMessagePartTypeImageURL,
+					ImageURL: &imageURL,
+				})
+			case "audio/mpeg", "audio/mp3", "audio/wav", "audio/ogg", "audio/webm":
+				return nil, fmt.Errorf("unsupported audio MIME type: %s", part.InlineData.MIMEType)
+			case "video/mp4", "video/webm", "video/ogg":
+				return nil, fmt.Errorf("unsupported video MIME type: %s", part.InlineData.MIMEType)
+			case "application/pdf":
+				return nil, fmt.Errorf("unsupported PDF MIME type: %s", part.InlineData.MIMEType)
+			default:
+				// TODO: support other MIME types
+				multiContent = append(multiContent, openai.ChatMessagePart{
+					Type: openai.ChatMessagePartTypeText,
+					Text: string(part.InlineData.Data),
+				})
 			}
-			multiContent = append(multiContent, openai.ChatMessagePart{
-				Type:     openai.ChatMessagePartTypeImageURL,
-				ImageURL: &imageURL,
-			})
 		}
 
 		if part.FileData != nil {
@@ -665,4 +694,23 @@ func parseJSONArgs(argsJSON string) map[string]any {
 		return make(map[string]any)
 	}
 	return args
+}
+
+func genaiSchemaToOpenaiSchema(schema *genai.Schema) (*openai.ChatCompletionResponseFormatJSONSchema, error) {
+	tmp := map[string]any{
+		"name":        "response",
+		"description": schema.Description,
+		"strict":      true,
+		"schema":      schema,
+	}
+	jsonSchema, err := json.Marshal(tmp)
+	if err != nil {
+		return nil, err
+	}
+
+	var openaiSchema openai.ChatCompletionResponseFormatJSONSchema
+	if err := openaiSchema.UnmarshalJSON(jsonSchema); err != nil {
+		return nil, err
+	}
+	return &openaiSchema, nil
 }
