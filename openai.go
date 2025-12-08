@@ -262,15 +262,15 @@ func toOpenAIChatCompletionRequest(req *model.LLMRequest, modelName string) (ope
 			openaiReq.ReasoningEffort = "medium"
 		}
 	}
-	if req.Config.ResponseJsonSchema != nil {
-		// TODO: convert schema to openai schema
-		return openai.ChatCompletionRequest{}, fmt.Errorf("response json schema is not supported")
-		/*
-			openaiReq.ResponseFormat = &openai.ChatCompletionResponseFormat{
-				Type:       openai.ChatCompletionResponseFormatTypeJSONObject,
-				JSONSchema: req.Config.ResponseJsonSchema,
-			}
-		*/
+	if req.Config.ResponseSchema != nil {
+		openaiSchema, err := genaiSchemaToOpenaiSchema(req.Config.ResponseSchema)
+		if err != nil {
+			return openai.ChatCompletionRequest{}, err
+		}
+		openaiReq.ResponseFormat = &openai.ChatCompletionResponseFormat{
+			Type:       openai.ChatCompletionResponseFormatTypeJSONObject,
+			JSONSchema: openaiSchema,
+		}
 	}
 
 	// Convert tools if present
