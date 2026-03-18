@@ -15,14 +15,20 @@ import (
 )
 
 var _ model.LLM = &OpenAIModel{}
+var _ OpenAIClient = (*openai.Client)(nil)
 
 var (
 	ErrNoChoicesInResponse   = errors.New("no choices in OpenAI response")
 	ErrUnknownPartInResponse = errors.New("unknown part type in genai content")
 )
 
+type OpenAIClient interface {
+	CreateChatCompletionStream(ctx context.Context, request openai.ChatCompletionRequest) (*openai.ChatCompletionStream, error)
+	CreateChatCompletion(ctx context.Context, request openai.ChatCompletionRequest) (openai.ChatCompletionResponse, error)
+}
+
 type OpenAIModel struct {
-	Client    *openai.Client
+	Client    OpenAIClient
 	ModelName string
 }
 
