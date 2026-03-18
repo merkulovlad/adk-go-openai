@@ -1,6 +1,7 @@
 package openai
 
 import (
+	"context"
 	"encoding/json"
 	"reflect"
 	"testing"
@@ -11,6 +12,93 @@ import (
 	"google.golang.org/adk/model"
 	"google.golang.org/genai"
 )
+
+type stubOpenAIClient struct {
+	createChatCompletionFn       func(ctx context.Context, request openai.ChatCompletionRequest) (openai.ChatCompletionResponse, error)
+	createChatCompletionStreamFn func(ctx context.Context, request openai.ChatCompletionRequest) (*openai.ChatCompletionStream, error)
+}
+
+func (s *stubOpenAIClient) CreateChatCompletion(ctx context.Context, request openai.ChatCompletionRequest) (openai.ChatCompletionResponse, error) {
+	return s.createChatCompletionFn(ctx, request)
+}
+
+func (s *stubOpenAIClient) CreateChatCompletionStream(ctx context.Context, request openai.ChatCompletionRequest) (*openai.ChatCompletionStream, error) {
+	if s.createChatCompletionStreamFn != nil {
+		return s.createChatCompletionStreamFn(ctx, request)
+	}
+	return nil, nil
+}
+
+func TestOpenAIModel_UsesInjectedClient(t *testing.T) {
+	var gotRequest openai.ChatCompletionRequest
+
+	client := &stubOpenAIClient{
+		createChatCompletionFn: func(ctx context.Context, request openai.ChatCompletionRequest) (openai.ChatCompletionResponse, error) {
+			gotRequest = request
+			return openai.ChatCompletionResponse{
+				Choices: []openai.ChatCompletionChoice{
+					{
+						Message: openai.ChatCompletionMessage{
+							Role:    openai.ChatMessageRoleAssistant,
+							Content: "hello",
+						},
+					},
+				},
+			}, nil
+		},
+	}
+
+	modelOpenAI := &OpenAIModel{
+		Client:    client,
+		ModelName: "gpt-4",
+	}
+
+	req := &model.LLMRequest{
+		Contents: []*genai.Content{
+			{
+				Role:  "user",
+				Parts: []*genai.Part{{Text: "Hi"}},
+			},
+		},
+	}
+
+	var gotResp *model.LLMResponse
+	var gotErr error
+
+	for resp, err := range modelOpenAI.GenerateContent(context.Background(), req, false) {
+		gotResp = resp
+		gotErr = err
+		break
+	}
+
+	if gotErr != nil {
+		t.Fatalf("GenerateContent() error = %v", gotErr)
+	}
+
+	if gotRequest.Model != "gpt-4" {
+		t.Fatalf("request.Model = %q, want %q", gotRequest.Model, "gpt-4")
+	}
+
+	if len(gotRequest.Messages) != 1 {
+		t.Fatalf("len(request.Messages) = %d, want 1", len(gotRequest.Messages))
+	}
+
+	if gotResp == nil {
+		t.Fatal("GenerateContent() returned nil response")
+	}
+
+	if gotResp.Content == nil {
+		t.Fatal("GenerateContent() returned nil content")
+	}
+
+	if len(gotResp.Content.Parts) != 1 {
+		t.Fatalf("len(response.Content.Parts) = %d, want 1", len(gotResp.Content.Parts))
+	}
+
+	if gotResp.Content.Parts[0].Text != "hello" {
+		t.Fatalf("response text = %q, want %q", gotResp.Content.Parts[0].Text, "hello")
+	}
+}
 
 func TestConvertRoleToOpenAI(t *testing.T) {
 	tests := []struct {
@@ -201,12 +289,18 @@ func TestToOpenAIChatCompletionMessage(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := toOpenAIChatCompletionMessage(tt.content)
+			gotMessages, err := toOpenAIChatCompletionMessage(tt.content)
 			if (err != nil) != tt.wantErr {
 				t.Errorf("toOpenAIChatCompletionMessage() error = %v, wantErr %v", err, tt.wantErr)
 				return
 			}
 
+			if len(gotMessages) != 1 {
+				t.Errorf("toOpenAIChatCompletionMessage() returned %d messages, want 1", len(gotMessages))
+				return
+			}
+
+			got := gotMessages[0]
 			// For function call messages, we need to compare the arguments as JSON
 			if len(tt.want.ToolCalls) > 0 && len(got.ToolCalls) > 0 {
 				if diff := cmp.Diff(tt.want.ToolCalls[0].ID, got.ToolCalls[0].ID); diff != "" {
