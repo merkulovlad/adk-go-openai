@@ -272,7 +272,8 @@ func toOpenAIChatCompletionRequest(req *model.LLMRequest, modelName string) (ope
 		Model:    modelName,
 		Messages: openaiMessages,
 	}
-	if req.Config.ThinkingConfig != nil {
+
+	if req.Config != nil && req.Config.ThinkingConfig != nil {
 		switch req.Config.ThinkingConfig.ThinkingLevel {
 		case genai.ThinkingLevelLow:
 			openaiReq.ReasoningEffort = "low"
@@ -282,7 +283,7 @@ func toOpenAIChatCompletionRequest(req *model.LLMRequest, modelName string) (ope
 			openaiReq.ReasoningEffort = "medium"
 		}
 	}
-	if req.Config.ResponseSchema != nil {
+	if req.Config != nil && req.Config.ResponseSchema != nil {
 		openaiSchema, err := genaiSchemaToOpenaiSchema(req.Config.ResponseSchema)
 		if err != nil {
 			return openai.ChatCompletionRequest{}, err
